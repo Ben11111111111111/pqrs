@@ -212,6 +212,11 @@
           <div id="myPointBox"></div>
         </div>
       </div>
+      <div id="examScoreCard" class="pq-card p-4 hidden">
+        <h2 class="pq-h">🏫 내 시험 성적 <span class="text-xs font-normal text-slate-400">· 영어 · 점수 넣으면 +1P, 정오표 사진 올리면 +1P</span></h2>
+        <div id="examScoreBox"></div>
+        <input type="file" id="examPhotoInput" accept="image/*" class="hidden" onchange="onExamPhotoPicked(this)">
+      </div>
       <div class="pq-card p-4">
         <h2 class="pq-h">📈 전체 학습 기록 <span class="text-xs font-normal text-slate-400">· 처음부터 지금까지</span></h2>
         <div id="myRecord"></div>
@@ -3037,6 +3042,7 @@
       if (d.startsWith("[공부시간]")) return null;
       if (d.startsWith("[시크릿선물]")) return "🎁 시크릿 선물";
       if (d.startsWith("[이벤트]")) return "🎉 이벤트";
+      if (d.startsWith("[성적입력]") || d.startsWith("[정오표]")) return "🏫 시험 성적";
       if (d.startsWith("단어 본시험")) return "📖 단어 본시험 통과";
       if (d.startsWith("재시험")) return "🔁 단어 재시험 통과";
       if (d.startsWith("CORE 과제")) return "📝 CORE 과제";
@@ -3474,8 +3480,193 @@
         ${peerTopHtml(stInfo, data, scope, metrics)}`;
     }
 
+    // ---------- 🏫 내 시험 성적 (영어): 학생이 학기·시험별 점수를 넣고 정오표 사진을 올림 (2026-12-08) ----------
+    //  · 포인트(점수 1P·정오표 1P, 시험마다 한 번)는 데이터베이스가 자동으로 줌 (sql/exam_scores_2026-12-08.sql) → 여기서는 포인트를 넣지 않음
+    //  · 사진은 올리기 전에 0.4MB 이하로 줄여서 잠긴 보관함(score-sheets)의 내 폴더에 올림
+    //  · 표가 아직 없거나(SQL 전) 로그인 전이면 이 칸은 숨김
+    const EXAM_PHOTO_MAX = 400 * 1024;
+    let examScores = { name: "", rows: null, off: false };
+    let examPhotoTarget = null;
+
+    function examYearsAllowed() {
+      const t = getKSTDateString(), y = parseInt(t.slice(0, 4), 10), m = parseInt(t.slice(5, 7), 10);
+      return m <= 2 ? [y, y - 1] : [y];
+    }
+    const examLabel = r => `${r.학년도} ${r.학기}학기 ${r.시험}`;
+    const examSortKey = r => `${r.학년도}-${r.학기}-${r.시험 === "중간" ? 1 : 2}`;
+
+    async function loadExamScores(force) {
+      const who = currentStudent;
+      if (!who) return;
+      if (!force && examScores.name === who && (examScores.rows || examScores.loading)) { renderExamScores(); return; }
+      examScores = { name: who, rows: examScores.name === who ? examScores.rows : null, off: false, loading: true };
+      renderExamScores();
+      let res;
+      try { res = await db.from("exam_scores").select("*").eq("이름", who); } catch (e) { res = { error: e }; }
+      if (currentStudent !== who) return;
+      examScores.loading = false;
+      if (res.error) { examScores.off = true; examScores.rows = []; }
+      else examScores.rows = (res.data || []).sort((a, b) => examSortKey(a).localeCompare(examSortKey(b)));
+      renderExamScores();
+    }
+
+    function renderExamScores() {
+      const card = document.getElementById("examScoreCard"), box = document.getElementById("examScoreBox");
+      if (!card || !box) return;
+      if (!currentStudent || examScores.off || examScores.name !== currentStudent) { card.classList.add("hidden"); return; }
+      card.classList.remove("hidden");
+      if (!examScores.rows) { box.innerHTML = `<p class="text-sm text-slate-500">⏳ 불러오는 중...</p>`; return; }   // (목록·입력 칸은 아래에서 다시 만듦)
+      const rows = examScores.rows, teacher = isTeacherView();
+      const list = rows.length ? rows.map((r, i) => {
+        const prev = i > 0 ? Number(rows[i - 1].점수) : null, cur = Number(r.점수);
+        const diff = prev === null ? "" : cur > prev ? `<span class="text-emerald-600 text-xs font-bold">▲${Math.round((cur - prev) * 10) / 10}</span>`
+          : cur < prev ? `<span class="text-rose-600 text-xs font-bold">▼${Math.round((prev - cur) * 10) / 10}</span>` : `<span class="text-slate-400 text-xs">-</span>`;
+        const photo = r.정오표
+          ? `<button onclick="viewExamPhoto(${r.id})" class="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1.5 rounded-lg">📸 정오표 보기</button>`
+            + (!teacher && !r.확인 ? ` <button onclick="pickExamPhoto(${r.id})" class="text-xs text-slate-500 underline">다시 올리기</button>` : "")
+          : teacher ? `<span class="text-xs text-slate-400">정오표 없음</span>`
+          : `<button onclick="pickExamPhoto(${r.id})" class="text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 px-2.5 py-1.5 rounded-lg">📸 정오표 올리기 +1P</button>`;
+        return `<div class="flex items-center justify-between gap-2 border border-slate-200 rounded-lg px-3 py-2.5">
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-slate-800">${escapeHtml(examLabel(r))}${r.확인 ? ` <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">✅ 선생님 확인</span>` : ""}</p>
+              <p class="text-lg font-black text-slate-900">${escapeHtml(String(cur))}<span class="text-xs font-normal text-slate-500">점</span>${r.등급 ? ` <span class="text-xs font-bold text-indigo-700">${escapeHtml(r.등급)}등급</span>` : ""} ${diff}</p>
+            </div>
+            <div class="shrink-0 text-right">${photo}</div>
+          </div>`;
+      }).join("") : `<p class="text-sm text-slate-500">아직 넣은 시험 성적이 없어요.${teacher ? "" : " 아래에서 첫 시험 점수를 넣어 보세요!"}</p>`;
+      // 목록만 새로 그림. 입력 칸은 학생이 바뀔 때만 다시 만듦 (쓰는 중에 화면이 새로 그려져도 지워지지 않게)
+      let listEl = document.getElementById("examScoreList"), formEl = document.getElementById("examScoreForm");
+      if (!listEl || !formEl) {
+        box.innerHTML = `<div id="examScoreList" class="space-y-2"></div><div id="examScoreForm"></div>`;
+        listEl = document.getElementById("examScoreList"); formEl = document.getElementById("examScoreForm");
+      }
+      listEl.innerHTML = list;
+      const formKey = `${currentStudent}|${teacher ? "t" : "s"}`;
+      if (formEl.dataset.key === formKey) return;
+      formEl.dataset.key = formKey;
+      const sel = "border border-slate-300 rounded-lg px-2 py-2 text-sm bg-white";
+      const form = teacher ?`<p class="text-xs text-slate-400 mt-2">선생님 보기에서는 보기만 할 수 있어요.</p>` : `
+        <div class="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+          <p class="text-xs font-bold text-slate-600 mb-2">✏️ 점수 넣기 · 고치기 (영어)</p>
+          <div class="grid grid-cols-3 gap-1.5">
+            <select id="exYear" class="${sel}">${examYearsAllowed().map(y => `<option value="${y}">${y}년</option>`).join("")}</select>
+            <select id="exSem" class="${sel}"><option value="1">1학기</option><option value="2">2학기</option></select>
+            <select id="exTest" class="${sel}"><option value="중간">중간</option><option value="기말">기말</option></select>
+            <input id="exScore" type="number" inputmode="decimal" min="0" max="100" step="0.1" placeholder="점수" class="${sel}">
+            <select id="exGrade" class="${sel}"><option value="">등급(선택)</option>${["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E"].map(g => `<option value="${g}">${g}</option>`).join("")}</select>
+            <button id="exSaveBtn" onclick="saveExamScore()" class="bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-lg">💾 저장</button>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-2">시험마다 처음 넣으면 +1P, 정오표 사진을 올리면 +1P 더! (고치거나 다시 올려도 포인트는 한 번만) · 선생님이 확인한 성적은 고칠 수 없어요.</p>
+        </div>`;
+      formEl.innerHTML = form;
+      const m =new Date(Date.now() + 9 * 3600e3).getUTCMonth() + 1;   // 지금 학기쯤을 미리 골라 둠 (3~8월 1학기)
+      const semEl = document.getElementById("exSem"); if (semEl) semEl.value = m >= 3 && m <= 8 ? "1" : "2";
+    }
+
+    async function saveExamScore() {
+      if (isTeacherView()) { alert("선생님 보기에서는 저장하지 않아요."); return; }
+      const v = id => (document.getElementById(id) || {}).value || "";
+      const y = parseInt(v("exYear"), 10), s = parseInt(v("exSem"), 10), t = v("exTest"), raw = v("exScore").trim(), g = v("exGrade");
+      const n = Number(raw);
+      if (raw === "" || !isFinite(n) || n < 0 || n > 100) { alert("영어 점수를 0~100 사이 숫자로 넣어 주세요."); return; }
+      const ex = (examScores.rows || []).find(r => Number(r.학년도) === y && Number(r.학기) === s && r.시험 === t);
+      if (ex && ex.확인) { alert("선생님이 확인한 성적이라 고칠 수 없어요."); return; }
+      if (ex && !confirm(`${examLabel(ex)} 점수(${ex.점수}점)를 ${n}점으로 고칠까요? (포인트는 더 생기지 않아요)`)) return;
+      const btn = document.getElementById("exSaveBtn"); if (btn) btn.disabled = true;
+      let res;
+      try {
+        res = ex ? await db.from("exam_scores").update({ 점수: n, 등급: g }).eq("id", ex.id)
+                 : await db.from("exam_scores").insert({ 이름: currentStudent, 학년도: y, 학기: s, 시험: t, 점수: n, 등급: g });
+      } catch (e) { res = { error: e }; }
+      if (btn) btn.disabled = false;
+      if (res.error) {
+        const dup = /duplicate|unique/i.test(String(res.error.message || ""));
+        alert(dup ? "이미 넣은 시험이에요. 새로고침 후 다시 해 주세요." : "저장하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.");
+        return;
+      }
+      await loadExamScores(true);
+      alert(ex ? "✅ 점수를 고쳤어요." : `✅ ${y} ${s}학기 ${t} 영어 점수를 저장했어요! +1P\n정오표 사진도 올리면 +1P를 더 받아요 📸`);
+      if (!ex) loadStudentPersonalData(currentStudent);   // 포인트 다시 받아오기
+    }
+
+    function pickExamPhoto(id) {
+      if (isTeacherView()) return;
+      examPhotoTarget = id;
+      const inp = document.getElementById("examPhotoInput");
+      inp.value = "";
+      inp.click();
+    }
+
+    // 사진을 0.4MB 이하 JPEG로 줄이기 (긴 쪽 1600px부터, 화질·크기를 조금씩 낮춤)
+    async function shrinkExamPhoto(file) {
+      let src;
+      try { src = await createImageBitmap(file); }
+      catch (e) {
+        src = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("사진을 열 수 없어요")); im.src = URL.createObjectURL(file); });
+      }
+      const W = src.width || src.naturalWidth, H = src.height || src.naturalHeight;
+      let side = 1600, q = 0.82, blob = null;
+      for (let i = 0; i < 10; i++) {
+        const k = Math.min(1, side / Math.max(W, H));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(src, 0, 0, c.width, c.height);
+        blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", q));
+        if (blob && blob.size <= EXAM_PHOTO_MAX) return blob;
+        if (q > 0.55) q -= 0.12; else side = Math.round(side * 0.8);
+      }
+      if (blob && blob.size <= 1024 * 1024) return blob;
+      throw new Error("사진이 너무 커요");
+    }
+
+    async function onExamPhotoPicked(inp) {
+      const file = inp.files && inp.files[0];
+      const row = (examScores.rows || []).find(r => r.id === examPhotoTarget);
+      if (!file || !row || isTeacherView()) return;
+      if (row.확인) { alert("선생님이 확인한 성적이라 사진을 바꿀 수 없어요."); return; }
+      const card = document.getElementById("examScoreBox");
+      const note = document.createElement("p");
+      note.className = "text-sm font-bold text-amber-700 mt-2"; note.textContent = "⏳ 사진을 줄여서 올리는 중...";
+      card.appendChild(note);
+      try {
+        const { data: ses } = await db.auth.getSession();
+        const uid = ses && ses.session && ses.session.user && ses.session.user.id;
+        if (!uid) throw new Error("로그인한 뒤에 올릴 수 있어요");
+        const blob = await shrinkExamPhoto(file);
+        const path = `${uid}/${row.id}.jpg`;
+        const up = await db.storage.from("score-sheets").upload(path, blob, { upsert: true, contentType: "image/jpeg" });
+        if (up.error) throw new Error("사진을 올리지 못했어요");
+        const first = !row.정오표;
+        const res = await db.from("exam_scores").update({ 정오표: path }).eq("id", row.id);
+        if (res.error) throw new Error("사진 기록을 저장하지 못했어요");
+        await loadExamScores(true);
+        note.remove();
+        alert(first ? `✅ ${examLabel(row)} 정오표를 올렸어요! +1P` : "✅ 정오표 사진을 바꿨어요.");
+        if (first) loadStudentPersonalData(currentStudent);
+      } catch (e) {
+        alert(`${e.message || "사진을 올리지 못했어요"}. 다시 해 주세요.`);
+      } finally {
+        note.remove(); inp.value = "";
+      }
+    }
+
+    async function viewExamPhoto(id) {
+      const row = (examScores.rows || []).find(r => r.id === id);
+      if (!row || !row.정오표) return;
+      const { data, error } = await db.storage.from("score-sheets").createSignedUrl(row.정오표, 600);
+      if (error || !data) { alert("사진을 불러오지 못했어요."); return; }
+      const ov = document.createElement("div");
+      ov.className = "fixed inset-0 z-[70] bg-black/80 flex flex-col items-center justify-center p-3";
+      ov.onclick = () => ov.remove();
+      ov.innerHTML = `<p class="text-white text-sm font-bold mb-2">${escapeHtml(examLabel(row))} 정오표 · 아무 곳이나 누르면 닫혀요</p>
+        <img src="${escapeHtml(data.signedUrl)}" alt="정오표" class="max-w-full max-h-[85vh] rounded-lg bg-white">`;
+      document.body.appendChild(ov);
+    }
+
     function renderMyOverview() {
-      const boxIds = ["mySchedule", "myTodo", "myPointBox", "myPosition", "myRecord"];
+      const boxIds =["mySchedule", "myTodo", "myPointBox", "myPosition", "myRecord"];
       if (!currentStudent || !myData || myData.name !== currentStudent) {
         boxIds.forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = `<p class="text-sm text-slate-500">⏳ 불러오는 중...</p>`; });
         return;
@@ -3484,6 +3675,7 @@
       const today = getKSTDateString();
       const nowS = kstNowStamp();
       updateNotices(true);
+      loadExamScores(false);
 
       // ---------- 📅 수업 일정 ----------
       const classes = myUpcomingClasses(stInfo, 14);
