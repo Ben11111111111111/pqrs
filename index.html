@@ -1185,6 +1185,7 @@
     function closeHelp() {
       document.getElementById("helpModal").classList.add("hidden");
       try { LS.set("pqrs_help_seen", "1"); } catch (e) {}
+      maybeShowExamPrompt();
     }
 
     function maybeShowHelpOnce() {
@@ -1457,7 +1458,7 @@
       renderRetakeQuickButtons();
 
       myData = { name: stName, stInfo, pts: myPtData, att: attData, hw: hwAll, tests: myVocabTests, plans: wkRes.data || [] };
-      if (currentTab === "my") renderMyOverview(); else updateNotices(false);
+      if (currentTab === "my") renderMyOverview(); else { updateNotices(false); loadExamScores(false); }
       if (currentTab === "rank" && rankSubMode === "me") renderPeerBox(stInfo);
       // 게임 이벤트 알림용 (작은 요약표 4개, 1분 동안 다시 안 받음)
       loadGameData().then(() => {
@@ -3488,6 +3489,73 @@
     let examScores = { name: "", rows: null, off: false };
     let examPhotoTarget = null;
 
+    // 🔔 시험 성적 넣기 알림 스위치 (12-08): 켜져 있으면 그 시험을 아직 안 넣은 학생에게 '할 일' + 하루 한 번 팝업
+    //  · 선생님이 "성적입력 팝업 띄워줘"라고 하면 아래 시험·끝 날짜를 바꿔서 올림. 끄려면 null. 끝 날짜가 지나면 저절로 꺼짐
+    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2026-12-31" } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
+
+    // 지금 알려 줄 것: null(꺼짐·다 함·아직 못 불러옴) / { need: "score" | "photo", row, label }
+    function examPromptState() {
+      const P = EXAM_PROMPT;
+      if (!P || !currentStudent || examScores.off || examScores.name !== currentStudent || !examScores.rows) return null;
+      if (getKSTDateString() > String(P.끝 || "")) return null;
+      const label = `${P.학년도} ${P.학기}학기 ${P.시험}`;
+      const row = examScores.rows.find(r => Number(r.학년도) === Number(P.학년도) && Number(r.학기) === Number(P.학기) && r.시험 === P.시험);
+      if (!row) return { need: "score", row: null, label };
+      if (!row.정오표 && !row.확인) return { need: "photo", row, label };
+      return null;
+    }
+    function examPromptKey(ps) { return ps ? `exam|${ps.label}|${ps.need}` : ""; }
+
+    // 내 현황의 '🏫 내 시험 성적' 칸으로 바로 가기 (점수 칸에 그 시험을 미리 골라 둠)
+    function goExamScore() {
+      const ov = document.getElementById("examPromptModal"); if (ov) ov.remove();
+      if (currentTab !== "my") switchTab("my");
+      setTimeout(() => {
+        const card = document.getElementById("examScoreCard");
+        if (!card || card.classList.contains("hidden")) return;
+        const P = EXAM_PROMPT, ps = examPromptState();
+        if (P && ps && ps.need === "score") {
+          const set = (id, v) => { const el = document.getElementById(id); if (el && [...el.options].some(o => o.value === String(v))) el.value = String(v); };
+          set("exYear", P.학년도); set("exSem", P.학기); set("exTest", P.시험);
+        }
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        card.classList.add("ring-4", "ring-amber-400");
+        setTimeout(() => card.classList.remove("ring-4", "ring-amber-400"), 2500);
+        const sc = document.getElementById("exScore");
+        if (ps && ps.need === "score" && sc) setTimeout(() => sc.focus({ preventScroll: true }), 400);
+      }, 80);
+    }
+
+    // 접속할 때 하루 한 번 팝업 (이 기기·학생별로 기억). 다른 창(로그인·비밀번호·사용법)이 떠 있으면 다음에
+    function maybeShowExamPrompt() {
+      const ps = examPromptState();
+      if (!ps || document.getElementById("examPromptModal")) return;
+      if (["loginModal", "pwModal", "helpModal", "teacherModal"].some(id => { const el = document.getElementById(id); return el && !el.classList.contains("hidden"); })) return;
+      const k = `pqrs_exam_pop_${currentStudent}`, today = getKSTDateString();
+      let last = "";
+      try { last = LS.get(k) || ""; } catch (e) {}
+      if (last === today) return;
+      try { LS.set(k, today); } catch (e) {}
+      const score = ps.need === "score";
+      const ov = document.createElement("div");
+      ov.id = "examPromptModal";
+      ov.className = "fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center px-4";
+      ov.onclick = e => { if (e.target === ov) ov.remove(); };
+      ov.innerHTML = `<div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-5 text-center">
+          <p class="text-4xl">${score ? "🏫" : "📸"}</p>
+          <p class="text-lg font-extrabold text-blue-950 mt-2">${escapeHtml(ps.label)} 영어 ${score ? "점수 넣기" : "정오표 올리기"}</p>
+          <p class="text-sm text-slate-600 mt-2 leading-relaxed">${score
+            ? `영어 점수를 넣으면 <b class="text-emerald-700">+1P</b>,<br>정오표 사진까지 올리면 <b class="text-emerald-700">+1P</b> 더!`
+            : `점수는 넣었어요 👍<br>정오표 사진을 올리면 <b class="text-emerald-700">+1P</b> 더 받아요!`}</p>
+          ${isTeacherView() ? `<p class="text-[11px] text-amber-700 mt-2">👩‍🏫 선생님 보기: 학생에게 하루 한 번 이렇게 떠요</p>` : ""}
+          <div class="grid grid-cols-2 gap-2 mt-4">
+            <button onclick="document.getElementById('examPromptModal').remove()" class="py-3 rounded-xl bg-slate-100 text-slate-600 font-bold text-sm">나중에</button>
+            <button id="examPromptGo" onclick="goExamScore()" class="py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm">지금 ${score ? "넣기" : "올리기"}</button>
+          </div>
+        </div>`;
+      document.body.appendChild(ov);
+    }
+
     function examYearsAllowed() {
       const t = getKSTDateString(), y = parseInt(t.slice(0, 4), 10), m = parseInt(t.slice(5, 7), 10);
       return m <= 2 ? [y, y - 1] : [y];
@@ -3508,6 +3576,9 @@
       if (res.error) { examScores.off = true; examScores.rows = []; }
       else examScores.rows = (res.data || []).sort((a, b) => examSortKey(a).localeCompare(examSortKey(b)));
       renderExamScores();
+      // 할 일 목록·NEW 표시에 '시험 성적 넣기'를 반영 (renderMyOverview는 이미 받은 것을 다시 쓰므로 또 받지 않음)
+      if (myData && myData.name === who) { if (currentTab === "my") renderMyOverview(); else updateNotices(false); }
+      if (!force) maybeShowExamPrompt();   // 저장·사진 올린 뒤(force)에는 띄우지 않음
     }
 
     function renderExamScores() {
@@ -3523,8 +3594,8 @@
           : cur < prev ? `<span class="text-rose-600 text-xs font-bold">▼${Math.round((prev - cur) * 10) / 10}</span>` : `<span class="text-slate-400 text-xs">-</span>`;
         const photo = r.정오표
           ? `<button onclick="viewExamPhoto(${r.id})" class="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1.5 rounded-lg">📸 정오표 보기</button>`
-            + (!teacher && !r.확인 ? ` <button onclick="pickExamPhoto(${r.id})" class="text-xs text-slate-500 underline">다시 올리기</button>` : "")
-          : teacher ? `<span class="text-xs text-slate-400">정오표 없음</span>`
+            + (!r.확인 ? ` <button onclick="pickExamPhoto(${r.id})" class="text-xs text-slate-500 underline">다시 올리기</button>` : "")
+          : r.확인 ? `<span class="text-xs text-slate-400">정오표 없음</span>`
           : `<button onclick="pickExamPhoto(${r.id})" class="text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 px-2.5 py-1.5 rounded-lg">📸 정오표 올리기 +1P</button>`;
         return `<div class="flex items-center justify-between gap-2 border border-slate-200 rounded-lg px-3 py-2.5">
             <div class="min-w-0">
@@ -3533,7 +3604,7 @@
             </div>
             <div class="shrink-0 text-right">${photo}</div>
           </div>`;
-      }).join("") : `<p class="text-sm text-slate-500">아직 넣은 시험 성적이 없어요.${teacher ? "" : " 아래에서 첫 시험 점수를 넣어 보세요!"}</p>`;
+      }).join("") : `<p class="text-sm text-slate-500">아직 넣은 시험 성적이 없어요. 아래에서 첫 시험 점수를 넣어 보세요!</p>`;
       // 목록만 새로 그림. 입력 칸은 학생이 바뀔 때만 다시 만듦 (쓰는 중에 화면이 새로 그려져도 지워지지 않게)
       let listEl = document.getElementById("examScoreList"), formEl = document.getElementById("examScoreForm");
       if (!listEl || !formEl) {
@@ -3545,7 +3616,7 @@
       if (formEl.dataset.key === formKey) return;
       formEl.dataset.key = formKey;
       const sel = "border border-slate-300 rounded-lg px-2 py-2 text-sm bg-white";
-      const form = teacher ?`<p class="text-xs text-slate-400 mt-2">선생님 보기에서는 보기만 할 수 있어요.</p>` : `
+      const form = `
         <div class="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
           <p class="text-xs font-bold text-slate-600 mb-2">✏️ 점수 넣기 · 고치기 (영어)</p>
           <div class="grid grid-cols-3 gap-1.5">
@@ -3557,6 +3628,7 @@
             <button id="exSaveBtn" onclick="saveExamScore()" class="bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-lg">💾 저장</button>
           </div>
           <p class="text-[11px] text-slate-500 mt-2">시험마다 처음 넣으면 +1P, 정오표 사진을 올리면 +1P 더! (고치거나 다시 올려도 포인트는 한 번만) · 선생님이 확인한 성적은 고칠 수 없어요.</p>
+          ${teacher ? `<p class="text-[11px] font-bold text-amber-700 mt-1">👩‍🏫 선생님 보기: 학생과 같은 화면이에요. 눌러 봐도 저장되지 않아요.</p>` : ""}
         </div>`;
       formEl.innerHTML = form;
       const m =new Date(Date.now() + 9 * 3600e3).getUTCMonth() + 1;   // 지금 학기쯤을 미리 골라 둠 (3~8월 1학기)
@@ -3564,7 +3636,7 @@
     }
 
     async function saveExamScore() {
-      if (isTeacherView()) { alert("선생님 보기에서는 저장하지 않아요."); return; }
+      if (isTeacherView()) { alert("👩‍🏫 선생님 보기라 저장되지 않아요. (학생은 여기서 저장하면 +1P)"); return; }
       const v = id => (document.getElementById(id) || {}).value || "";
       const y = parseInt(v("exYear"), 10), s = parseInt(v("exSem"), 10), t = v("exTest"), raw = v("exScore").trim(), g = v("exGrade");
       const n = Number(raw);
@@ -3590,7 +3662,7 @@
     }
 
     function pickExamPhoto(id) {
-      if (isTeacherView()) return;
+      if (isTeacherView()) { alert("👩‍🏫 선생님 보기라 사진을 올리지 않아요. (학생은 여기서 사진을 찍거나 골라 올리면 +1P)"); return; }
       examPhotoTarget = id;
       const inp = document.getElementById("examPhotoInput");
       inp.value = "";
@@ -3710,6 +3782,14 @@
 
       // ---------- ✅ 지금 챙겨야 할 것 ----------
       const todo = [];
+      const eps = examPromptState();
+      if (eps) {
+        todo.push(eps.need === "score"
+          ? { cls: "bg-amber-50 border-amber-300", html: `🏫 <b>${escapeHtml(eps.label)} 영어 점수 넣기</b> <b class="text-emerald-700">+1P</b><br><span class="text-xs text-slate-600">정오표 사진까지 올리면 +1P 더!</span>`,
+              act: goExamScore, label: "점수 넣기", color: "bg-amber-500 hover:bg-amber-600", nk: examPromptKey(eps) }
+          : { cls: "bg-amber-50 border-amber-300", html: `📸 <b>${escapeHtml(eps.label)} 정오표 사진 올리기</b> <b class="text-emerald-700">+1P</b><br><span class="text-xs text-slate-600">점수는 넣었어요 👍 사진만 올리면 끝!</span>`,
+              act: goExamScore, label: "사진 올리기", color: "bg-amber-500 hover:bg-amber-600", nk: examPromptKey(eps) });
+      }
       const todayClass = classes.find(c => c.ds === today);
       const cat = myCurrentCategory(stInfo, tests);
       const todayMain = (tests || []).filter(t => t.날짜 === today && String(t.비고 || "").startsWith("[본시험]") && !String(t.결과 || "").startsWith("미응시"));
@@ -4008,6 +4088,8 @@
       myPointEvents(stInfo).forEach(e => keys.push(pointEventGot(e, pts) ? `pevgot|${String(e.제목 || "").trim()}` : `pev|${e.id}`));
       const wk = weekPlanKey(stInfo, plans);
       if (wk) keys.push(wk);
+      const ek = examPromptKey(examPromptState());
+      if (ek) keys.push(ek);
       return keys;
     }
     // viewingMy: 지금 '내 현황'을 보고 있음 → 다 본 것으로 기억 (이번 접속 동안은 NEW 표시 유지)
