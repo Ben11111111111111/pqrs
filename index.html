@@ -23,9 +23,11 @@
       }
     })();
   </script>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+  <!-- 바깥 스크립트 3개는 여기서 미리 받기만 시작하고, 실행은 본문 아래쪽(큰 스크립트 바로 위)에서 함.
+       머리에서 기다리면 그동안 시작 화면도 못 그려져 흰 화면이 보이기 때문. -->
+  <link rel="preload" as="script" href="https://cdn.tailwindcss.com">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js">
   <!-- 랭킹 탭(시상대·명예의 전당) 글꼴: 쓰는 글자 조각만 받아 옴 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
   <style>
@@ -201,9 +203,15 @@
   <script>
     // 시작 화면이 뜬 시각. PQRS_NO_SPLASH는 자동 테스트가 시작 화면 없이 돌 때만 켬.
     // 아래 큰 스크립트가 어떤 이유로든 못 닫아도 15초 뒤에는 치워서 화면이 가려진 채 남지 않게 함.
+    // 단, 그때까지도 아래쪽 바깥 스크립트를 받는 중이면(인터넷이 아주 느릴 때) 덜 꾸며진 화면이 드러나지 않게
+    // 다 받을 때까지 기다리고, 받은 뒤 준비할 시간 5초를 더 줌.
     window.splashAt = Date.now();
     if (window.PQRS_NO_SPLASH) document.getElementById("splash").remove();
-    else setTimeout(function () { var e = document.getElementById("splash"); if (e) e.remove(); }, 15000);
+    else (function guard(ms, late) { setTimeout(function () {
+      if (document.readyState === "loading") return guard(1000, true);
+      if (late) return guard(5000, false);
+      var e = document.getElementById("splash"); if (e) e.remove();
+    }, ms); })(15000, false);
   </script>
 
   <div id="kakaoFallbackBanner" class="hidden bg-yellow-400 text-slate-900 px-4 py-2.5 text-center text-xs font-extrabold shadow">
@@ -568,7 +576,15 @@
     </section>
   </main>
 
+  <!-- 바깥 스크립트: 꾸밈(Tailwind) · 데이터 연결(supabase) · 색종이. 시작 화면이 먼저 그려지도록 본문 맨 아래에 둠.
+       아래 큰 스크립트는 이 셋이 준비된 뒤에 돌아야 하므로 순서를 바꾸거나 async · defer를 붙이지 않기. -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
   <script>
+    // 자동 테스트가 시작 화면 없이 돌 때 (위 스크립트 자리에서 PQRS_NO_SPLASH가 켜진 경우)
+    if (window.PQRS_NO_SPLASH) { const sp = document.getElementById("splash"); if (sp) sp.remove(); }
+
     const SUPABASE_URL = "https://pkjeiaivklkgahrahayw.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBramVpYWl2a2xrZ2FocmFoYXl3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzA5MjksImV4cCI6MjEwNzU0NjkyOX0.I_Yyjkdsy1S-_tW8q_FbLqsLWH_c2JyDjTgxi8fJamY";
     const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1132,13 +1148,20 @@
 
     // 시작 화면 닫기: 뜬 지 1.5초가 안 됐으면 그때까지 기다렸다가 스르륵 사라짐.
     // 그 사이 아래에서는 화면이 이미 준비돼 있어서(로그인된 학생은 자기 화면), 닫히면 바로 보임.
+    // 바깥 스크립트가 늦게 온 날에도 덜 꾸며진 화면이 비치지 않게, 꾸밈이 실제로 입혀진 것을 확인하고 닫음 (최대 3초만 더 기다림).
     const SPLASH_MIN_MS = 1500;
     function closeSplash() {
       const el = document.getElementById("splash");
       if (!el || el.dataset.closing) return;
       el.dataset.closing = "1";
-      setTimeout(() => { el.classList.add("sp-out"); setTimeout(() => el.remove(), 450); },
-        Math.max(0, SPLASH_MIN_MS - (Date.now() - (window.splashAt || 0))));
+      const wait = Math.max(0, SPLASH_MIN_MS - (Date.now() - (window.splashAt || 0)));
+      const giveUpAt = Date.now() + wait + 3000;
+      const styled = () => { const h = document.querySelector("header"); return !h || getComputedStyle(h).position === "sticky"; };
+      const tick = () => {
+        if (!styled() && Date.now() < giveUpAt) return setTimeout(tick, 50);
+        el.classList.add("sp-out"); setTimeout(() => el.remove(), 450);
+      };
+      setTimeout(tick, wait);
     }
 
     // 선생님이 정한 단어장 순서 (작은 표 하나, 실패하면 올린 순서 그대로)
