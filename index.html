@@ -1920,7 +1920,7 @@
           <div class="rk-box"><b>장학금 50P</b><p>${payTxt || "첫 번째 주인공을 기다려요"}</p>${pays.length ? `<button type="button" onclick="toggleHallMore('pay')">${hallOpen === "pay" ? "접기" : "지난 수령자 보기 ›"}</button>` : ""}</div>
           <div class="rk-box"><b>시크릿 선물</b><p>${giftTxt || "선생님의 깜짝 선물을 기다려 보세요"}</p>${giftRows.length > 2 ? `<button type="button" onclick="toggleHallMore('gift')">${hallOpen === "gift" ? "접기" : "전체 보기 ›"}</button>` : ""}</div>
         </div>`);
-      const moreRow = (d, n, t) => `<div class="rk-li"><span class="rk-rk" style="width:54px;font-weight:500">${escapeHtml(String(d || "").slice(2).replace(/-/g, "."))}</span><span class="rk-n">${escapeHtml(maskName(n))}</span><span class="rk-t" style="font-weight:500;color:#6e6e73">${escapeHtml(t)}</span></div>`;
+      const moreRow = (d, n, t) => `<div class="rk-li"><span class="rk-rk" style="width:auto;margin-right:12px;font-weight:500;font-size:13px;white-space:nowrap">${escapeHtml(String(d || "").slice(2).replace(/-/g, "."))}</span><span class="rk-n">${escapeHtml(maskName(n))}</span><span class="rk-t" style="font-weight:500;color:#6e6e73">${escapeHtml(t)}</span></div>`;
       if (hallOpen === "pay" && pays.length) parts.push(`<div class="rk-list" id="rkHallMore">${pays.map(p => moreRow(p.날짜, p.이름, "장학금 25,000원")).join("")}</div>`);
       if (hallOpen === "gift" && giftRows.length) parts.push(`<div class="rk-list" id="rkHallMore">${giftRows.map(g => moreRow(g.날짜, g.이름, giftLabel(g))).join("")}</div>`);
       rkSetHtml(el, parts.join(""), go);
