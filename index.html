@@ -329,10 +329,11 @@
         <div class="bg-amber-50 border border-amber-200 rounded-xl p-3">
           <p class="text-xs text-amber-800 font-bold">⏱️ 나의 누적 공부시간</p>
           <p id="myStudyTimeText" class="text-2xl font-extrabold text-amber-900 mt-1">0 분</p>
+          <p id="myQuarterStudyText" class="hidden text-[11px] font-bold text-amber-800 mt-0.5"></p>
           <p class="text-[11px] text-amber-700 mt-0.5">열공왕 시크릿 선물 찬스!</p>
         </div>
         <div class="bg-blue-50 border border-blue-200 rounded-xl p-3">
-          <p class="text-xs text-blue-700 font-bold">📅 나의 성실도</p>
+          <p class="text-xs text-blue-700 font-bold">📅 나의 성실도 <span id="myAttPeriod" class="font-normal text-[11px] text-blue-600"></span></p>
           <p id="myAttText" class="text-xs font-bold text-blue-950 mt-1.5 leading-relaxed">출석 0 / 보충 0<br>지각 0 / 결석 0</p>
         </div>
         <div class="bg-rose-50 border border-rose-200 rounded-xl p-3">
@@ -631,6 +632,8 @@
     let rkListAll = false;    // 4위부터 목록 전체 펼침
     let hallOpen = "";        // 명예의 전당 아래 펼친 목록: "pay" | "gift"
     let myTotalStudyMins = 0;
+    let myQuarter = null;          // 지금 쿼터 { name, start, end } (currentQuarter) — 없으면 예전처럼 전체 기간
+    let myQuarterStudyMins = 0;
     let myVocabTests = [];
     let myRetakes = [];
 
@@ -756,7 +759,10 @@
           pointsSummary[stName].mins += actuallyAdded;
           if (isNewDay) pointsSummary[stName].days += 1;
           bumpWeeklyMins(stName, actuallyAdded, isNewDay);
-          if (stName === currentStudent) myTotalStudyMins += actuallyAdded;
+          if (stName === currentStudent) {
+            myTotalStudyMins += actuallyAdded;
+            if (myQuarter && getKSTDateString() >= myQuarter.start) myQuarterStudyMins += actuallyAdded;
+          }
           updateMyStudyTimeCard(stName);
           renderRanking();
         }
@@ -777,7 +783,24 @@
     function updateMyStudyTimeCard(stName) {
       const el = document.getElementById("myStudyTimeText");
       if (el) el.textContent = formatMinutesPretty(myTotalStudyMins);
+      const q = document.getElementById("myQuarterStudyText");
+      if (q) {
+        q.classList.toggle("hidden", !myQuarter);
+        q.textContent = myQuarter ? `이번 ${quarterLabel(myQuarter)}: ${formatMinutesPretty(myQuarterStudyMins)}` : "";
+      }
     }
+
+    // 지금 쿼터 = study_seasons의 '누적' 시즌 중 시작일이 있고 오늘이 그 기간 안인 것 (여럿이면 가장 최근 시작).
+    // 쿼터 시작일·종료일은 관리자 '🏆 주간 공부시간왕' 탭 '📅 쿼터 기간'에서 정함. 기록은 지우지 않고 화면에서만 나눔.
+    function currentQuarter(seasons, today) {
+      const list = (seasons || []).filter(s => s && s.방식 === "누적" && s.시작일)
+        .map(s => ({ name: String(s.이름 || ""), start: String(s.시작일).slice(0, 10), end: s.종료일 ? String(s.종료일).slice(0, 10) : "" }))
+        .filter(s => s.start <= today && (!s.end || today <= s.end))
+        .sort((a, b) => b.start.localeCompare(a.start));
+      return list[0] || null;
+    }
+    // '2027 1Q' → '1Q' (앞의 연도는 뺌)
+    function quarterLabel(q) { return String(q && q.name || "").replace(/^\d{4}\s*/, "") || "쿼터"; }
 
     function formatMinutesPretty(mins) {
       if (mins < 60) return `${mins}분`;
@@ -1535,14 +1558,18 @@
       const myGrade = myGradeRaw ? myGradeRaw.replace(/고|학년/g, "").trim() + "학년" : "";
       const earlySummaryText = getEarlyDaysSummaryText(stInfo);
 
-      const [ptRes, attRes, vocRes, hwRes, wkRes] = await Promise.all([
+      const [ptRes, attRes, vocRes, hwRes, wkRes, seasonRes] = await Promise.all([
         fetchPaged(() => db.from("points").select("날짜, 이름, 내역, 포인트증감").eq("이름", stName).order("id")),
         fetchPaged(() => db.from("attendance").select("날짜, 출결, 사전등원달성, 비고").eq("이름", stName).order("id")),
         fetchPaged(() => db.from("vocab_tests").select("날짜, 이름, 점수, 결과, 비고").eq("이름", stName).order("id")),
         fetchPaged(() => db.from("assignments").select("과제명, 결과, 날짜, 선생님메모").eq("이름", stName).order("id")),
-        myGrade ? db.from("weekly_progress").select("*").eq("학년", myGrade) : Promise.resolve({ data: [] })
+        myGrade ? db.from("weekly_progress").select("*").eq("학년", myGrade) : Promise.resolve({ data: [] }),
+        // 쿼터(시즌) 기간 — 표가 없거나 못 받으면 예전처럼 전체 기간
+        Promise.resolve(db.from("study_seasons").select("이름, 방식, 시작일, 종료일")).catch(() => ({ data: null }))
       ]);
       if (seq !== personalLoadSeq || currentStudent !== stName) return;   // 그사이 다른 학생으로 바뀜
+      myQuarter = (seasonRes && !seasonRes.error && Array.isArray(seasonRes.data)) ? currentQuarter(seasonRes.data, getKSTDateString()) : null;
+      const inQuarter = d => !myQuarter || String(d || "").slice(0, 10) >= myQuarter.start;
 
       const myPtData = ptRes.data || [];
       const myPts = myPtData.reduce((acc, cur) => acc + (parseFloat(cur.포인트증감) || 0), 0);
@@ -1558,9 +1585,15 @@
         .filter(r => String(r.내역 || "").startsWith("[공부시간]"))
         .reduce((acc, r) => acc + parseStudyMinutesFromDesc(r.내역), 0);
       myTotalStudyMins = totalStudyMins;
-      document.getElementById("myStudyTimeText").textContent = formatMinutesPretty(totalStudyMins);
+      myQuarterStudyMins = myQuarter ? myPtData
+        .filter(r => String(r.내역 || "").startsWith("[공부시간]") && inQuarter(r.날짜))
+        .reduce((acc, r) => acc + parseStudyMinutesFromDesc(r.내역), 0) : 0;
+      updateMyStudyTimeCard(stName);
 
       const attData = attRes.data || [];
+      // 성실도 칸의 출결 수는 지금 쿼터 시작일부터 셈 (myData.att에는 전체 기록을 그대로 둠)
+      const attQ = attData.filter(x => inQuarter(x.날짜));
+      document.getElementById("myAttPeriod").textContent = myQuarter ? `· ${quarterLabel(myQuarter)} (${rkMD(myQuarter.start)}~)` : "";
       // 보충예정인데 보충 날짜(없으면 14일)가 지나도 안 오면 결석으로 셉니다 (관리자 화면과 같은 규칙)
       const isExpiredMakeup = (x) => {
         if (x.출결 !== "보충예정") return false;
@@ -1568,13 +1601,13 @@
         const exp = m ? m[1] : (x.날짜 ? addDaysStr(String(x.날짜).slice(0, 10), 14) : "");
         return !!exp && exp < todayStr;
       };
-      const attC = attData.filter(x => x.출결 === "출석").length;
-      const mkC = attData.filter(x => x.출결 === "보충").length;
-      const preC = attData.filter(x => x.출결 === "미리수강").length;
-      const lateC = attData.filter(x => x.출결 === "지각").length;
-      const absC = attData.filter(x => x.출결 === "결석" || isExpiredMakeup(x)).length;
-      const excC = attData.filter(x => x.출결 === "공결").length;
-      const earlyC = attData.filter(x => x.사전등원달성 === "성공").length;
+      const attC = attQ.filter(x => x.출결 === "출석").length;
+      const mkC = attQ.filter(x => x.출결 === "보충").length;
+      const preC = attQ.filter(x => x.출결 === "미리수강").length;
+      const lateC = attQ.filter(x => x.출결 === "지각").length;
+      const absC = attQ.filter(x => x.출결 === "결석" || isExpiredMakeup(x)).length;
+      const excC = attQ.filter(x => x.출결 === "공결").length;
+      const earlyC = attQ.filter(x => x.사전등원달성 === "성공").length;
       let attHtml = `출석 ${attC} / 지각 ${lateC} / 결석 ${absC}`;
       const extraAtt = [];
       if (mkC) extraAtt.push(`보충 ${mkC}`);
