@@ -542,11 +542,11 @@
           <label class="block text-xs font-bold text-slate-600 mb-2">시험 모드 선택 (필수)</label>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <label class="flex items-center space-x-2 border rounded-lg p-2.5 cursor-pointer bg-slate-50">
-              <input type="radio" name="examMode" value="practice" checked class="w-4 h-4 text-blue-900">
+              <input type="radio" name="examMode" value="practice" checked onchange="syncExamCountLock()" class="w-4 h-4 text-blue-900">
               <span class="text-xs font-bold text-slate-800">🛠️ 연습 모드 <span class="font-normal text-slate-500">(성적 미기록·공부시간만 누적)</span></span>
             </label>
             <label class="flex items-center space-x-2 border-2 border-rose-300 rounded-lg p-2.5 cursor-pointer bg-rose-50/60">
-              <input type="radio" name="examMode" value="real" class="w-4 h-4 text-rose-600">
+              <input type="radio" name="examMode" value="real" onchange="syncExamCountLock()" class="w-4 h-4 text-rose-600">
               <span class="text-xs font-bold text-rose-900">🔥 실전 모드 <span class="font-normal text-rose-700">(성적 전송·포인트 획득)</span></span>
             </label>
           </div>
@@ -1745,6 +1745,7 @@
         document.getElementById("examStart").value = sNum;
         document.getElementById("examEnd").value = eNum;
         document.querySelector('input[name="examMode"][value="real"]').checked = true;
+        syncExamCountLock();
         window.scrollTo({ top: document.getElementById("examSetupBox").offsetTop - 120, behavior: "smooth" });
       } catch (e) {
         alert("범위를 자동으로 넣지 못했습니다. 아래에서 직접 선택해 주세요.");
@@ -2353,6 +2354,25 @@
       return copy;
     }
 
+    // 🔥 실전 모드는 문항 수 50개 고정 (12-15). 연습 모드만 10~100문항 고를 수 있음
+    //  · 범위의 단어가 50개보다 적으면(단어장 끝부분 등) 그 범위 단어를 모두 냄
+    const REAL_EXAM_Q = 50;
+    function syncExamCountLock() {
+      const sel = document.getElementById("examCount");
+      const real = document.querySelector('input[name="examMode"][value="real"]');
+      if (!sel || !real) return;
+      if (real.checked) {
+        if (!sel.disabled) sel.dataset.practice = sel.value;
+        sel.value = String(REAL_EXAM_Q); sel.disabled = true;
+        sel.title = `실전 모드는 ${REAL_EXAM_Q}문항으로 정해져 있어요`;
+        sel.classList.add("bg-slate-100", "text-slate-500");
+      } else {
+        if (sel.disabled && sel.dataset.practice) sel.value = sel.dataset.practice;
+        sel.disabled = false; sel.title = "";
+        sel.classList.remove("bg-slate-100", "text-slate-500");
+      }
+    }
+
     async function startExam() {
       if (!currentStudent) {
         alert("화면 오른쪽 위에서 '내 이름'을 먼저 선택해 주세요!");
@@ -2362,8 +2382,9 @@
       const cat = document.getElementById("examCat").value;
       const sNum = parseInt(document.getElementById("examStart").value, 10) || 0;
       const eNum = parseInt(document.getElementById("examEnd").value, 10) || 0;
-      const qCount = parseInt(document.getElementById("examCount").value, 10) || 50;
       const mode = document.querySelector('input[name="examMode"]:checked').value;
+      syncExamCountLock();
+      let qCount = mode === "real" ? REAL_EXAM_Q : (parseInt(document.getElementById("examCount").value, 10) || 50);
       const pureRange = `${cat} ${sNum}~${eNum}번`;
       const todayStr = getKSTDateString();
 
@@ -2377,7 +2398,8 @@
       }
 
       const pool = allWordbook.filter(w => w.분류 === cat && w.단어번호 >= sNum && w.단어번호 <= eNum);
-      if (pool.length < qCount) {
+      if (mode === "real" && pool.length > 0 && pool.length < qCount) qCount = pool.length;   // 범위가 50개보다 작으면 그 범위 전부
+      if (pool.length < qCount || !pool.length) {
         alert(`지정한 범위의 단어가 ${pool.length}개뿐이라 ${qCount}문항을 출제할 수 없습니다. 범위를 넓히거나 문항 수를 줄여주세요.`);
         return;
       }
@@ -3218,6 +3240,7 @@
       return m ? { kind: m[1], cat: m[2].trim(), s: parseInt(m[3], 10), e: parseInt(m[4], 10) } : null;
     }
 
+    const WORD_BLOCK = 50;   // 단어시험 기본 범위 크기 (12-15: 100 → 50)
     // 최근 본시험 기록으로 오늘 볼 범위 추천 (오늘 본 시험이 있으면 그 범위, 없으면 마지막 범위의 다음 범위)
     function suggestNextRange(tests, cat) {
       const nums = allWordbook.filter(w => w.분류 === cat).map(w => w.단어번호);
@@ -3231,11 +3254,10 @@
       const todays = rows.filter(x => x.d === today);
       if (todays.length) { const p = todays[todays.length - 1].p; return { s: p.s, e: p.e, today: true }; }
       const past = rows.filter(x => x.d < today);
-      if (!past.length) return { s: mn, e: Math.min(mn + 99, mx) };
+      if (!past.length) return { s: mn, e: Math.min(mn + WORD_BLOCK - 1, mx) };
       const p = past[past.length - 1].p;
-      const size = Math.max(1, p.e - p.s + 1);
       if (p.e + 1 > mx) return { s: p.s, e: p.e, last: true };
-      return { s: p.e + 1, e: Math.min(p.e + size, mx) };
+      return { s: p.e + 1, e: Math.min(p.e + WORD_BLOCK, mx) };   // 다음 범위는 항상 50개씩 (12-15, 관리자 DEFAULT_WORD_BLOCK와 같게)
     }
 
     function myCurrentCategory(stInfo, tests) {
