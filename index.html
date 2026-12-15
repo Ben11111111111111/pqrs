@@ -3912,13 +3912,16 @@
 
     // 🔔 시험 성적 넣기 알림 스위치 (12-08): 켜져 있으면 그 시험을 아직 안 넣은 학생에게 '할 일' + 하루 한 번 팝업
     //  · 선생님이 "성적입력 팝업 띄워줘"라고 하면 아래 시험·끝 날짜를 바꿔서 올림. 끄려면 null. 끝 날짜가 지나면 저절로 꺼짐
-    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2026-12-31" } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
+    //  · 빼는학년: 이 학년 학생에게는 알림(팝업·할 일)을 안 띄움 (12-15: 예비고1 = 명단의 1학년은 그 시험을 안 봄). 성적 칸은 그대로
+    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2026-12-31", 빼는학년: ["1학년"] } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
 
     // 지금 알려 줄 것: null(꺼짐·다 함·아직 못 불러옴) / { need: "score" | "photo", row, label }
     function examPromptState() {
       const P = EXAM_PROMPT;
       if (!P || !currentStudent || examScores.off || examScores.name !== currentStudent || !examScores.rows) return null;
       if (getKSTDateString() > String(P.끝 || "")) return null;
+      const myG = gradeNum((allStudents.find(s => s.이름 === currentStudent) || {}).학년);
+      if (myG && (P.빼는학년 || []).some(g => gradeNum(g) === myG)) return null;
       const label = `${P.학년도} ${P.학기}학기 ${P.시험}`;
       const row = examScores.rows.find(r => Number(r.학년도) === Number(P.학년도) && Number(r.학기) === Number(P.학기) && r.시험 === P.시험);
       if (!row) return { need: "score", row: null, label };
