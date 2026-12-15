@@ -4258,12 +4258,8 @@
           }
         });
       } else if (todayClass) {
-        if (!todayMain.length) {
-          const sug = cat ? suggestNextRange(tests, cat) : null;
-          const rngTxt = sug ? `${cat} ${sug.s}~${sug.e}번` : "선생님이 정한 범위";
-          todo.push({ cls: "bg-rose-50 border-rose-300", html: `📖 <b>오늘 단어 본시험을 아직 안 봤어요</b><br><span class="text-xs text-slate-600">추천 범위: ${escapeHtml(rngTxt)} (다르면 시험 화면에서 바꾸세요)</span>`,
-            act: sug ? () => goExamWithRange(cat, sug.s, sug.e) : null, label: "시험 보러 가기", color: "bg-rose-600 hover:bg-rose-700" });
-        } else {
+        // 주간 계획 범위가 없는 날은 '아직 안 봤어요' 카드를 띄우지 않음 (12-16 영쌤 요청). 본 시험 결과만 보여 줌
+        if (todayMain.length) {
           const last = todayMain[todayMain.length - 1];
           const passed = String(last.결과 || "").includes("통과") && !String(last.결과 || "").includes("미통과");
           todo.push({ cls: passed ? "bg-emerald-50 border-emerald-300" : "bg-amber-50 border-amber-300",
