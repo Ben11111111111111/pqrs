@@ -3947,7 +3947,7 @@
       const label = `${P.학년도} ${P.학기}학기 ${P.시험}`;
       const row = examScores.rows.find(r => Number(r.학년도) === Number(P.학년도) && Number(r.학기) === Number(P.학기) && r.시험 === P.시험);
       if (!row) return { need: "score", row: null, label };
-      if (!row.정오표 && !row.확인) return { need: "photo", row, label };
+      // 점수를 넣은 학생에게는 알림(팝업·할 일)을 더 띄우지 않음 — 정오표 사진은 성적 칸에서 따로 올릴 수 있음 (12-16 영쌤 요청)
       return null;
     }
     function examPromptKey(ps) { return ps ? `exam|${ps.label}|${ps.need}` : ""; }
