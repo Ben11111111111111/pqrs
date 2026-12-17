@@ -4015,8 +4015,10 @@
       const t = getKSTDateString(), y = parseInt(t.slice(0, 4), 10), m = parseInt(t.slice(5, 7), 10);
       return m <= 2 ? [y, y - 1] : [y];
     }
-    const examLabel = r => `${r.학년도} ${r.학기}학기 ${r.시험}`;
-    const examSortKey = r => `${r.학년도}-${r.학기}-${r.시험 === "중간" ? 1 : 2}`;
+    // 12-18: 선생님이 관리자에서 넣은 성적(모의고사 포함)도 같은 표에 쌓임 → 모평은 '2026 9월 모평'으로, 한 해 안에서는 시기 순서대로
+    const EXAM_ORDER = { "1|3월 모평": 1, "1|중간": 2, "1|6월 모평": 3, "1|기말": 4, "2|9월 모평": 5, "2|중간": 6, "2|10월 모평": 7, "2|기말": 8 };
+    const examLabel = r => /모평/.test(String(r.시험)) ? `${r.학년도} ${r.시험}` : `${r.학년도} ${r.학기}학기 ${r.시험}`;
+    const examSortKey = r => `${r.학년도}-${EXAM_ORDER[`${r.학기}|${r.시험}`] || 9}`;
 
     async function loadExamScores(force) {
       const who = currentStudent;
