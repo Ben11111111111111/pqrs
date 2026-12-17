@@ -3950,6 +3950,15 @@
       // 점수를 넣은 학생에게는 알림(팝업·할 일)을 더 띄우지 않음 — 정오표 사진은 성적 칸에서 따로 올릴 수 있음 (12-16 영쌤 요청)
       return null;
     }
+    // 성적 칸(🏫 내 시험 성적)을 아예 숨기는 학년 (12-17 영쌤: 운제고 1학년 = 예비고1은 학교 시험이 없었음)
+    //  · 까지 날짜가 지나면 저절로 다시 보임 (3월부터 고1 학교 시험). 이미 넣은 성적이 있는 학생은 그대로 보임
+    const EXAM_CARD_HIDE = typeof window.EXAM_CARD_HIDE_TEST === "undefined" ? { 학년: ["1학년"], 까지: "2027-02-28" } : window.EXAM_CARD_HIDE_TEST;   // (자동 테스트용)
+    function examCardHiddenForMe() {
+      const H = EXAM_CARD_HIDE;
+      if (!H || !currentStudent || getKSTDateString() > String(H.까지 || "")) return false;
+      const myG = gradeNum((allStudents.find(s => s.이름 === currentStudent) || {}).학년);
+      return !!myG && (H.학년 || []).some(g => gradeNum(g) === myG);
+    }
     function examPromptKey(ps) { return ps ? `exam|${ps.label}|${ps.need}` : ""; }
 
     // 내 현황의 '🏫 내 시험 성적' 칸으로 바로 가기 (점수 칸에 그 시험을 미리 골라 둠)
@@ -4031,6 +4040,7 @@
       const card = document.getElementById("examScoreCard"), box = document.getElementById("examScoreBox");
       if (!card || !box) return;
       if (!currentStudent || examScores.off || examScores.name !== currentStudent) { card.classList.add("hidden"); return; }
+      if (examCardHiddenForMe() && !(examScores.rows || []).length) { card.classList.add("hidden"); return; }
       card.classList.remove("hidden");
       if (!examScores.rows) { box.innerHTML = `<p class="text-sm text-slate-500">⏳ 불러오는 중...</p>`; return; }   // (목록·입력 칸은 아래에서 다시 만듦)
       const rows = examScores.rows, teacher = isTeacherView();
