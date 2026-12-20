@@ -3935,12 +3935,19 @@
     // 🔔 시험 성적 넣기 알림 스위치 (12-08): 켜져 있으면 그 시험을 아직 안 넣은 학생에게 '할 일' + 하루 한 번 팝업
     //  · 선생님이 "성적입력 팝업 띄워줘"라고 하면 아래 시험·끝 날짜를 바꿔서 올림. 끄려면 null. 끝 날짜가 지나면 저절로 꺼짐
     //  · 빼는학년: 이 학년 학생에게는 알림(팝업·할 일)을 안 띄움 (12-15: 예비고1 = 명단의 1학년은 그 시험을 안 봄). 성적 칸은 그대로
-    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2026-12-31", 빼는학년: ["1학년"] } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
+    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2026-12-26", 빼는학년: ["1학년"] } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
 
     // 지금 알려 줄 것: null(꺼짐·다 함·아직 못 불러옴) / { need: "score" | "photo", row, label }
+    // 학생이 성적을 넣을 수 있는 마지막 날 (12-20 영쌤: 12/26까지만, 그 뒤로는 선생님만 관리자에서 넣음)
+    //  · 데이터베이스도 같은 날짜로 막음 (sql/성적_학생입력_기한_2026-12-20.sql의 exam_student_input_ok) → 바꿀 때 두 곳 같이
+    //  · 다음 시험 때 "학생 성적 입력 ○월 ○일까지 열어줘" → 이 날짜와 SQL 날짜를 같이 바꿔 올림
+    const EXAM_STUDENT_INPUT_END = typeof window.EXAM_INPUT_END_TEST === "undefined" ? "2026-12-26" : window.EXAM_INPUT_END_TEST;   // (자동 테스트용)
+    function examInputOpen() { return getKSTDateString() <= String(EXAM_STUDENT_INPUT_END || ""); }
+
     function examPromptState() {
       const P = EXAM_PROMPT;
       if (!P || !currentStudent || examScores.off || examScores.name !== currentStudent || !examScores.rows) return null;
+      if (!examInputOpen()) return null;
       if (getKSTDateString() > String(P.끝 || "")) return null;
       const myG = gradeNum((allStudents.find(s => s.이름 === currentStudent) || {}).학년);
       if (myG && (P.빼는학년 || []).some(g => gradeNum(g) === myG)) return null;
@@ -4042,18 +4049,18 @@
       const card = document.getElementById("examScoreCard"), box = document.getElementById("examScoreBox");
       if (!card || !box) return;
       if (!currentStudent || examScores.off || examScores.name !== currentStudent) { card.classList.add("hidden"); return; }
-      if (examCardHiddenForMe() && !(examScores.rows || []).length) { card.classList.add("hidden"); return; }
+      if ((examCardHiddenForMe() || !examInputOpen()) && !(examScores.rows || []).length) { card.classList.add("hidden"); return; }
       card.classList.remove("hidden");
       if (!examScores.rows) { box.innerHTML = `<p class="text-sm text-slate-500">⏳ 불러오는 중...</p>`; return; }   // (목록·입력 칸은 아래에서 다시 만듦)
-      const rows = examScores.rows, teacher = isTeacherView();
+      const rows = examScores.rows, teacher = isTeacherView(), open = examInputOpen();
       const list = rows.length ? rows.map((r, i) => {
         const prev = i > 0 ? Number(rows[i - 1].점수) : null, cur = Number(r.점수);
         const diff = prev === null ? "" : cur > prev ? `<span class="text-emerald-600 text-xs font-bold">▲${Math.round((cur - prev) * 10) / 10}</span>`
           : cur < prev ? `<span class="text-rose-600 text-xs font-bold">▼${Math.round((prev - cur) * 10) / 10}</span>` : `<span class="text-slate-400 text-xs">-</span>`;
         const photo = r.정오표
           ? `<button onclick="viewExamPhoto(${r.id})" class="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1.5 rounded-lg">📸 정오표 보기</button>`
-            + (!r.확인 ? ` <button onclick="pickExamPhoto(${r.id})" class="text-xs text-slate-500 underline">다시 올리기</button>` : "")
-          : r.확인 ? `<span class="text-xs text-slate-400">정오표 없음</span>`
+            + (!r.확인 && open ? ` <button onclick="pickExamPhoto(${r.id})" class="text-xs text-slate-500 underline">다시 올리기</button>` : "")
+          : r.확인 || !open ? `<span class="text-xs text-slate-400">정오표 없음</span>`
           : `<button onclick="pickExamPhoto(${r.id})" class="text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 px-2.5 py-1.5 rounded-lg">📸 정오표 올리기 +1P</button>`;
         return `<div class="flex items-center justify-between gap-2 border border-slate-200 rounded-lg px-3 py-2.5">
             <div class="min-w-0">
@@ -4070,9 +4077,14 @@
         listEl = document.getElementById("examScoreList"); formEl = document.getElementById("examScoreForm");
       }
       listEl.innerHTML = list;
-      const formKey = `${currentStudent}|${teacher ? "t" : "s"}`;
+      const formKey = `${currentStudent}|${teacher ? "t" : "s"}|${open ? "o" : "c"}`;
       if (formEl.dataset.key === formKey) return;
       formEl.dataset.key = formKey;
+      if (!open) {   // 입력 기간이 끝나면 입력 칸 대신 안내만 (지금까지 넣은 성적은 위에 그대로)
+        const [, mm, dd] = String(EXAM_STUDENT_INPUT_END).split("-");
+        formEl.innerHTML = `<p id="examInputClosed" class="mt-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">🔒 학생 성적 입력 기간이 끝났어요 (${Number(mm)}월 ${Number(dd)}일까지). 점수를 넣거나 고쳐야 하면 선생님께 말해 주세요.</p>`;
+        return;
+      }
       const sel = "border border-slate-300 rounded-lg px-2 py-2 text-sm bg-white";
       const form = `
         <div class="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
@@ -4095,6 +4107,7 @@
 
     async function saveExamScore() {
       if (isTeacherView()) { alert("👩‍🏫 선생님 보기라 저장되지 않아요. (학생은 여기서 저장하면 +1P)"); return; }
+      if (!examInputOpen()) { alert("성적 입력 기간이 끝났어요. 선생님께 말해 주세요."); return; }
       const v = id => (document.getElementById(id) || {}).value || "";
       const y = parseInt(v("exYear"), 10), s = parseInt(v("exSem"), 10), t = v("exTest"), raw = v("exScore").trim(), g = v("exGrade");
       const n = Number(raw);
@@ -4121,6 +4134,7 @@
 
     function pickExamPhoto(id) {
       if (isTeacherView()) { alert("👩‍🏫 선생님 보기라 사진을 올리지 않아요. (학생은 여기서 사진을 찍거나 골라 올리면 +1P)"); return; }
+      if (!examInputOpen()) { alert("성적 입력 기간이 끝났어요. 선생님께 말해 주세요."); return; }
       examPhotoTarget = id;
       const inp = document.getElementById("examPhotoInput");
       inp.value = "";
