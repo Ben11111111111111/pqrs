@@ -3966,13 +3966,13 @@
     // 🔔 시험 성적 넣기 알림 스위치 (12-08): 켜져 있으면 그 시험을 아직 안 넣은 학생에게 '할 일' + 하루 한 번 팝업
     //  · 선생님이 "성적입력 팝업 띄워줘"라고 하면 아래 시험·끝 날짜를 바꿔서 올림. 끄려면 null. 끝 날짜가 지나면 저절로 꺼짐
     //  · 빼는학년: 이 학년 학생에게는 알림(팝업·할 일)을 안 띄움 (12-15: 예비고1 = 명단의 1학년은 그 시험을 안 봄). 성적 칸은 그대로
-    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2026-12-26", 빼는학년: ["1학년"] } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
+    const EXAM_PROMPT = typeof window.EXAM_PROMPT_TEST === "undefined" ? { 학년도: 2026, 학기: 2, 시험: "기말", 끝: "2027-01-02", 빼는학년: ["1학년"] } : window.EXAM_PROMPT_TEST;   // (EXAM_PROMPT_TEST: 자동 테스트용)
 
     // 지금 알려 줄 것: null(꺼짐·다 함·아직 못 불러옴) / { need: "score" | "photo", row, label }
     // 학생이 성적을 넣을 수 있는 마지막 날 (12-20 영쌤: 12/26까지만, 그 뒤로는 선생님만 관리자에서 넣음)
     //  · 데이터베이스도 같은 날짜로 막음 (sql/성적_학생입력_기한_2026-12-20.sql의 exam_student_input_ok) → 바꿀 때 두 곳 같이
     //  · 다음 시험 때 "학생 성적 입력 ○월 ○일까지 열어줘" → 이 날짜와 SQL 날짜를 같이 바꿔 올림
-    const EXAM_STUDENT_INPUT_END = typeof window.EXAM_INPUT_END_TEST === "undefined" ? "2026-12-26" : window.EXAM_INPUT_END_TEST;   // (자동 테스트용)
+    const EXAM_STUDENT_INPUT_END = typeof window.EXAM_INPUT_END_TEST === "undefined" ? "2027-01-02" : window.EXAM_INPUT_END_TEST;   // (자동 테스트용)
     function examInputOpen() { return getKSTDateString() <= String(EXAM_STUDENT_INPUT_END || ""); }
 
     function examPromptState() {
@@ -4051,7 +4051,7 @@
 
     function examYearsAllowed() {
       const t = getKSTDateString(), y = parseInt(t.slice(0, 4), 10), m = parseInt(t.slice(5, 7), 10);
-      return m <= 2 ? [y, y - 1] : [y];
+      return m <= 2 ? [y - 1, y] : [y];   // 1~2월엔 지난해 2학기 기말을 넣는 학생이 많아 지난해를 먼저 (12-22)
     }
     // 12-18: 선생님이 관리자에서 넣은 성적(모의고사 포함)도 같은 표에 쌓임 → 모평은 '2026 9월 모평'으로, 한 해 안에서는 시기 순서대로
     const EXAM_ORDER = { "1|3월 모평": 1, "1|중간": 2, "1|6월 모평": 3, "1|기말": 4, "2|9월 모평": 5, "2|중간": 6, "2|10월 모평": 7, "2|기말": 8 };
