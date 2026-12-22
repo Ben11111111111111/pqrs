@@ -2373,6 +2373,46 @@
       }
     }
 
+    // ---------- 새 버전 확인 ----------
+    // 홈 화면 앱·브라우저 탭을 닫지 않으면 배포 뒤에도 예전 코드가 계속 돎 (12-22 정진우: 범위 검사 배포 뒤에도 다른 범위 응시)
+    // 서버의 index.html을 캐시 없이 받아 안쪽 스크립트 글자가 지금 돌고 있는 것과 다르면 새 버전으로 봄
+    // 비교는 이 큰 스크립트(시험 코드가 든 것)만: 브라우저 확장 등이 끼워 넣은 스크립트 때문에 잘못 판단하지 않게
+    const scriptFingerprint = doc => ([...doc.querySelectorAll("script:not([src])")].map(x => x.textContent).find(t => t.includes("async function startExam(")) || "");
+    let runningAppFp = null;
+    async function newerAppAvailable() {
+      try {
+        if (location.protocol === "file:") return false;
+        if (runningAppFp === null) runningAppFp = scriptFingerprint(document);
+        const ctl = new AbortController();
+        const tm = setTimeout(() => ctl.abort(), 4000);
+        const res = await fetch(location.pathname + "?v=" + Date.now(), { cache: "no-store", signal: ctl.signal });
+        clearTimeout(tm);
+        if (!res.ok) return false;
+        const fp = scriptFingerprint(new DOMParser().parseFromString(await res.text(), "text/html"));
+        if (fp.length < 10000 || !runningAppFp || fp === runningAppFp) return false;
+        // 새로고침했는데도 같은 차이가 남으면(캐시 등) 계속 새로고침하지 않음
+        let h = 0;
+        for (let i = 0; i < fp.length; i++) h = (h * 31 + fp.charCodeAt(i)) | 0;
+        const sig = `${fp.length}:${h}`;
+        try { if (sessionStorage.getItem("pqrs_reloaded_for") === sig) return false; } catch (e) {}
+        return sig;
+      } catch (e) { return false; }   // 인터넷이 안 되면 그냥 진행
+    }
+    function reloadForNewApp(sig) {
+      try { sessionStorage.setItem("pqrs_reloaded_for", sig); } catch (e) {}
+      location.reload();
+    }
+    // 앱으로 돌아올 때(10분에 한 번까지) 새 버전이 있고 풀던 시험·게임이 없으면 조용히 새로고침
+    let lastAppCheckAt = Date.now();
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastAppCheckAt < 10 * 60 * 1000) return;
+      lastAppCheckAt = Date.now();
+      if (LS.get("pqrs_active_exam_v2") || (typeof G !== "undefined" && G && G.running)) return;
+      const sig = await newerAppAvailable();
+      if (!sig || LS.get("pqrs_active_exam_v2") || (typeof G !== "undefined" && G && G.running)) return;
+      reloadForNewApp(sig);
+    });
+
     async function startExam() {
       if (!currentStudent) {
         alert("화면 오른쪽 위에서 '내 이름'을 먼저 선택해 주세요!");
@@ -2389,6 +2429,21 @@
       const todayStr = getKSTDateString();
 
       if (mode === "real") {
+        // 폰에서 앱을 며칠씩 켜 두면 예전 코드(범위 검사 없는 것)가 계속 돌아감 → 실전 시작 전에 새 버전이면 먼저 새로고침 (12-22)
+        const newSig = await newerAppAvailable();
+        if (newSig) {
+          alert("앱이 새로 바뀌었어요. 새로고침한 뒤 다시 '시험 시작하기'를 눌러 주세요.");
+          reloadForNewApp(newSig);
+          return;
+        }
+        // 내 기록·주간 계획을 아직 못 받았으면 받고 나서 검사 (못 받은 채로 시작하면 범위 검사가 빠짐)
+        if (!myData || myData.name !== currentStudent) {
+          try { await loadStudentPersonalData(currentStudent); } catch (e) {}
+          if (!myData || myData.name !== currentStudent) {
+            alert("내 기록을 아직 불러오는 중이에요. 잠시 뒤 다시 '시험 시작하기'를 눌러 주세요.");
+            return;
+          }
+        }
         // 오늘 선생님이 정한 범위와 다른 범위는 실전 모드로 못 봄 (12-20: 다음 범위를 미리 보고 통과하는 것 막기)
         const offPlan = offPlanRanges(pureRange);
         if (offPlan) {
