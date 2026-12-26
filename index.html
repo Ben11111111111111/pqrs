@@ -1089,6 +1089,8 @@
         }
         const { error } = await db.from(tableName).insert(rowObj);
         if (!error) return true;
+        // 앱버전 칸이 아직 DB에 없으면 그 칸만 빼고 다시 저장
+        if ("앱버전" in rowObj && isMissingColumnError(error)) { rowObj = { ...rowObj }; delete rowObj.앱버전; i--; continue; }
         if (i < retries - 1) await new Promise(r => setTimeout(r, 700));
         else throw error;
       }
@@ -2379,6 +2381,8 @@
     // 비교는 이 큰 스크립트(시험 코드가 든 것)만: 브라우저 확장 등이 끼워 넣은 스크립트 때문에 잘못 판단하지 않게
     const scriptFingerprint = doc => ([...doc.querySelectorAll("script:not([src])")].map(x => x.textContent).find(t => t.includes("async function startExam(")) || "");
     let runningAppFp = null;
+    // 단어시험 기록에 같이 보내는 앱 버전. 시험 저장 방식이 바뀌어 예전 화면을 막아야 할 때만 올리고, DB 잠금(vocab_tests_require_app_version)의 기준도 같이 올림
+    const APP_VERSION = "2026-12-26";
     async function newerAppAvailable() {
       try {
         if (location.protocol === "file:") return false;
@@ -2400,7 +2404,8 @@
     }
     function reloadForNewApp(sig) {
       try { sessionStorage.setItem("pqrs_reloaded_for", sig); } catch (e) {}
-      location.reload();
+      // 아이폰 홈 화면 앱은 그냥 새로고침하면 저장해 둔 예전 화면을 다시 쓰기도 해서 주소에 시각을 붙여 새로 받음 (붙인 값은 시작할 때 지워짐)
+      location.replace(location.pathname + "?v=" + Date.now());
     }
     // 앱으로 돌아올 때(10분에 한 번까지) 새 버전이 있고 풀던 시험·게임이 없으면 조용히 새로고침
     let lastAppCheckAt = Date.now();
@@ -2776,7 +2781,8 @@
             이름: examStudent,
             점수: String(finalScore),
             결과: status,
-            비고: rangeStr
+            비고: rangeStr,
+            앱버전: APP_VERSION   // DB는 앱버전이 없는(예전 화면) 학생 실전·재시 기록을 받지 않음 (12-26)
           });
 
           if (pointToAdd > 0) {
