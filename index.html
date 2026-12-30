@@ -340,6 +340,17 @@
     </div>
   </div>
 
+  <input id="paperPhotoInput" type="file" accept="image/*" class="hidden" onchange="onPaperPhoto(this)">
+  <div id="paperQuiz" class="ask-panel hidden" style="z-index: 60">
+    <div class="ask-box">
+      <div class="flex items-center gap-2 bg-white px-4 py-3 border-b border-slate-200">
+        <p id="paperQuizTitle" class="flex-1 min-w-0 text-lg font-extrabold text-slate-900">📝 단어 종이 시험</p>
+        <button id="paperQuizClose" onclick="paperQuizClose()" class="hidden w-11 h-11 text-xl text-slate-500" aria-label="시험 닫기">✕</button>
+      </div>
+      <div id="paperQuizBody" class="flex-1 overflow-y-auto p-4" style="padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px))"></div>
+    </div>
+  </div>
+
   <main class="max-w-4xl mx-auto px-4 pt-4">
     <div id="globalLoader" class="text-center py-14">
       <div class="inline-block animate-spin rounded-full h-9 w-9 border-4 border-blue-900 border-t-transparent"></div>
@@ -1310,6 +1321,7 @@
       document.getElementById("loginBar").classList.toggle("hidden", !(loginEnabled && !!currentStudent && !isTeacherView()));
       document.getElementById("teacherBar").classList.toggle("hidden", !isTeacherView());
       askEnter();
+      paperEnter();
     }
 
     // ------------------------------------------
@@ -3617,6 +3629,7 @@
       if (d.startsWith("[이벤트]")) return "🎉 이벤트";
       if (d.startsWith("[주간공부시간왕]")) return "🏆 주간 공부시간왕";
       if (d.startsWith("[성적입력]") || d.startsWith("[정오표]")) return "🏫 시험 성적";
+      if (d.startsWith("[단어종이]")) return "📄 단어 종이";
       if (d.startsWith("단어 본시험")) return "📖 단어 본시험 통과";
       if (d.startsWith("재시험")) return "🔁 단어 재시험 통과";
       if (d.startsWith("CORE 과제")) return "📝 CORE 과제";
@@ -4383,7 +4396,7 @@
       document.getElementById("mySchedule").innerHTML = schHtml;
 
       // ---------- ✅ 지금 챙겨야 할 것 ----------
-      const todo = [];
+      const todo = paperTodo();
       const eps = examPromptState();
       if (eps) {
         todo.push(eps.need === "score"
@@ -4688,6 +4701,8 @@
       if (wk) keys.push(wk);
       const ek = examPromptKey(examPromptState());
       if (ek) keys.push(ek);
+      const pk = paperNoticeKey();
+      if (pk) keys.push(pk);
       return keys;
     }
     // viewingMy: 지금 '내 현황'을 보고 있음 → 다 본 것으로 기억 (이번 접속 동안은 NEW 표시 유지)
@@ -5190,6 +5205,187 @@
 
     window.addEventListener("DOMContentLoaded", initApp);
 
+    // ---------- 📄 단어 종이 인증 (2026-12-30): 종이에 써서 외우는 학생 포상 ----------
+    //  · 월~금 하루 한 장 사진 → 인정된 날마다 +1P. 5일을 다 채우면 토·일에 뜻 고르기 시험(10문제·문제당 8초·한 번) → 통과하면 보너스 +1P
+    //  · 새벽 4시 전까지는 전날 것으로 셈. 기록·채점·포인트는 모두 서버가 함. 조회가 안 되면 카드가 안 보임
+    const PAPER_WK = ["월", "화", "수", "목", "금"];
+    let paper = { who: "", st: null, at: 0, busy: false, seq: 0, polls: 0, quiz: null };
+    function paperEnter() {
+      const who = loginEnabled ? currentStudent : "";
+      if (paper.who === who) return;
+      if (paper.quiz) paperQuizClose(true);
+      paper = { who, st: null, at: 0, busy: false, seq: paper.seq + 1, polls: 0, quiz: null };
+      if (who) loadPaper();
+    }
+    function paperPaint() {
+      if (!myData || myData.name !== currentStudent) return;
+      if (currentTab === "my") renderMyOverview(); else updateNotices(false);
+    }
+    async function loadPaper() {
+      const who = paper.who, seq = paper.seq;
+      if (!who) return;
+      paper.at = Date.now();
+      let r;
+      try { r = await db.rpc("paper_status", isTeacherView() ? { p_name: who } : {}); } catch (e) { return; }
+      if (seq !== paper.seq || !r || r.error) return;   // 잠깐 끊긴 것이면 앞의 것을 그대로 둠
+      const was = paperToday(), d = r.data;
+      paper.st = d && d.on ? d : null;
+      const now = paperToday();
+      // 읽는 중이던 사진이 인정됨 → 포인트를 다시 받아 옴
+      if (was && was.state === "읽는중" && now && now.state === "인정" && !isTeacherView()) loadStudentPersonalData(who); else paperPaint();
+      if (now && now.state === "읽는중" && paper.polls < 10) { paper.polls++; setTimeout(() => { if (seq === paper.seq) loadPaper(); }, 4000); }
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && paper.who && !paper.quiz && Date.now() - paper.at > 60000) { paper.polls = 0; loadPaper(); }
+    });
+    function paperToday() { const s = paper.st; return s ? (s.days || []).find(x => x.d === s.day) || null : null; }
+    function paperDayAdd(ds, n) { const d = new Date(ds + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+    function paperStrip() {
+      const s = paper.st;
+      return PAPER_WK.map((w, i) => {
+        const ds = paperDayAdd(s.week, i), x = (s.days || []).find(y => y.d === ds);
+        const m = !x ? (ds < s.day ? "✖" : "·") : x.state === "인정" ? "✅" : x.state === "읽는중" ? "⏳" : "⚠️";
+        return `<span class="${ds === s.day ? "font-black text-slate-900" : ""}">${w}${m}</span>`;
+      }).join(" ");
+    }
+    function paperNoticeKey() {
+      const s = paper.st;
+      if (!s || paper.who !== currentStudent) return "";
+      if (s.before) return "paper|soon";
+      if (s.dow <= 5) return paperToday() ? "" : `paper|${s.day}`;
+      return s.test && s.test.state === "ready" ? `paper|test|${s.week}` : "";
+    }
+    // '지금 할 일' 맨 위에 넣을 카드 (renderMyOverview에서 부름)
+    function paperTodo() {
+      const s = paper.st;
+      if (!s || paper.who !== currentStudent) return [];
+      const nk = paperNoticeKey(), orange = "bg-orange-600 hover:bg-orange-700";
+      const foot = `<br><span class="text-xs text-slate-600">이번 주 ${paperStrip()} · 5일 다 채우면 주말 시험으로 +1P 더</span>`;
+      if (s.before) {
+        const m = String(s.start || "").split("-");
+        return [{ cls: "bg-orange-50 border-orange-300", nk, html: `📄 <b>단어 종이 인증이 ${Number(m[1])}월 ${Number(m[2])}일(월)부터 시작해요</b><br><span class="text-xs text-slate-600">종이에 쓴 단어를 자기 전에 사진으로 올리면 하루 <b class="text-emerald-700">+1P</b> · 5일 다 채우고 주말 시험까지 통과하면 +1P 더</span>` }];
+      }
+      if (s.dow <= 5) {
+        const t = paperToday(), retry = t && (t.tries || 0) < 3;
+        if (paper.busy) return [{ cls: "bg-orange-50 border-orange-300", html: `⏳ <b>단어 종이 사진을 올리는 중이에요...</b>` }];
+        if (!t) return [{ cls: "bg-orange-50 border-orange-300", nk, html: `📄 <b>오늘 단어 종이 올리기</b> <b class="text-emerald-700">+1P</b>${foot}`, act: paperPick, label: "사진 올리기", color: orange }];
+        if (t.state === "인정") return [{ cls: "bg-emerald-50 border-emerald-300", html: `✅ <b>오늘 단어 종이 인정!</b> 단어 ${t.n}개 <b class="text-emerald-700">+1P</b>${foot}` }];
+        if (t.state === "읽는중") return [{ cls: "bg-orange-50 border-orange-300", html: `⏳ <b>단어 종이를 읽는 중이에요</b><br><span class="text-xs text-slate-600">사진은 잘 올라갔어요. 조금 뒤에 결과가 나와요</span>`, act: () => { paper.polls = 0; loadPaper(); }, label: "결과 보기", color: "bg-slate-600 hover:bg-slate-700" }];
+        const why = t.state === "어제와같음" ? "지난번과 같은 종이예요. 외운 단어는 빼고 새 단어를 더해 다시 써서 올려 주세요" : `영어 단어가 잘 안 읽혔어요 (${t.n}개). 밝은 곳에서 종이 전체가 또렷하게 보이게 다시 찍어 주세요`;
+        return [{ cls: "bg-amber-50 border-amber-300", html: `⚠️ <b>오늘 단어 종이를 다시 올려 주세요</b><br><span class="text-xs text-slate-600">${why}${retry ? "" : " · 오늘은 더 올릴 수 없어요. 글씨가 맞는데 안 읽혔다면 선생님께 말씀해 주세요"}<br>이번 주 ${paperStrip()}</span>`,
+          act: retry ? paperPick : null, label: "다시 올리기", color: orange }];
+      }
+      const ts = s.test || {};
+      if (ts.state === "ready" || ts.state === "running")
+        return [{ cls: "bg-orange-50 border-orange-300", nk, html: `📝 <b>단어 종이 시험</b> (뜻 고르기 10문제) <b class="text-emerald-700">통과하면 +1P</b><br><span class="text-xs text-slate-600">문제마다 8초 · 한 번만 볼 수 있어요 · 오늘과 내일(일요일)까지</span>`,
+          act: paperQuizOpen, label: ts.state === "running" ? "이어서 보기" : "시험 보기", color: orange }];
+      if (ts.state === "done")
+        return [{ cls: ts.passed ? "bg-emerald-50 border-emerald-300" : "bg-slate-50 border-slate-300", html: ts.passed
+          ? `🎉 <b>이번 주 단어 종이 시험 통과!</b> ${ts.score}/${ts.n} <b class="text-emerald-700">+1P</b>`
+          : `📝 <b>이번 주 단어 종이 시험</b> ${ts.score}/${ts.n} <span class="text-xs text-slate-600">(10문제 가운데 8개 이상이면 통과) · 다음 주에 다시 도전!</span>` }];
+      return s.ok > 0 ? [{ cls: "bg-slate-50 border-slate-300", html: `📄 <b>이번 주 단어 종이 ${s.ok}/5일</b><br><span class="text-xs text-slate-600">5일을 다 채우면 주말 시험으로 +1P를 더 받아요. 월요일부터 다시 도전!</span>` }] : [];
+    }
+    function paperPick() {
+      if (isTeacherView()) { alert("선생님 보기에서는 저장되지 않아요."); return; }
+      if (!paper.busy) document.getElementById("paperPhotoInput").click();
+    }
+    async function onPaperPhoto(inp) {
+      const file = inp.files && inp.files[0];
+      inp.value = "";
+      if (!file || paper.busy || isTeacherView()) return;
+      const me = paper;
+      me.busy = true; paperPaint();
+      markUserInteraction();
+      try {
+        const blob = await shrinkExamPhoto(file);
+        const { data: ses } = await db.auth.getSession();
+        const uid = ses && ses.session && ses.session.user && ses.session.user.id;
+        if (!uid) throw new Error("로그인한 뒤에 올릴 수 있어요");
+        const path = `${uid}/${askUuid()}.jpg`;
+        const up = await db.storage.from("paper-photos").upload(path, blob, { contentType: "image/jpeg" });
+        if (up.error) throw new Error("사진을 올리지 못했어요");
+        const r = await db.rpc("paper_upload", { p_path: path });
+        if (r.error) throw new Error(/[가-힣]/.test(r.error.message || "") ? r.error.message : "사진을 올리지 못했어요");
+        if (me === paper && r.data && r.data.on) { me.st = r.data; me.at = Date.now(); me.polls = 0; setTimeout(() => { if (me === paper) loadPaper(); }, 3000); }
+      } catch (e) {
+        alert(`${e.message && /[가-힣]/.test(e.message) ? e.message : "사진을 올리지 못했어요"}. 다시 한번 올려 주세요.`);
+      } finally {
+        me.busy = false;
+        if (me === paper) paperPaint();
+      }
+    }
+    // 시험: 문제는 서버가 하나씩 내줌 (정답은 끝난 뒤에만 옴)
+    function paperQuizOpen() {
+      if (isTeacherView()) { alert("선생님 보기에서는 시험을 볼 수 없어요."); return; }
+      if (paper.quiz || !paper.st) return;
+      if ((paper.st.test || {}).state === "ready" && !confirm("단어 종이 시험을 시작할까요?\n\n· 뜻 고르기 10문제, 문제마다 8초\n· 한 번만 볼 수 있고, 시작하면 멈출 수 없어요\n· 8개 이상 맞히면 +1P")) return;
+      paper.quiz = { busy: false, timer: null, q: null, last: null };
+      document.getElementById("paperQuizClose").classList.add("hidden");
+      document.getElementById("paperQuizTitle").textContent = "📝 단어 종이 시험";
+      document.getElementById("paperQuizBody").innerHTML = `<p class="text-center text-slate-500 py-10">⏳ 문제를 준비하는 중...</p>`;
+      document.getElementById("paperQuiz").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      markUserInteraction();
+      paperQuizStep(null, null);
+    }
+    function paperQuizClose(silent) {
+      const z = paper.quiz;
+      if (z) clearInterval(z.timer);
+      paper.quiz = null;
+      document.getElementById("paperQuiz").classList.add("hidden");
+      document.body.style.overflow = "";
+      if (!silent && paper.who) { loadPaper(); if (!isTeacherView()) loadStudentPersonalData(paper.who); }
+    }
+    function paperQuizPick(j) { const z = paper.quiz; if (z && z.q && !z.busy) paperQuizStep(z.q.i, j); }
+    function paperQuizRetry() { const z = paper.quiz; if (z && z.last && !z.busy) paperQuizStep(z.last[0], z.last[1]); }
+    async function paperQuizStep(i, choice) {
+      const z = paper.quiz, body = document.getElementById("paperQuizBody");
+      if (!z || z.busy) return;
+      z.busy = true; z.last = [i, choice]; clearInterval(z.timer);
+      body.querySelectorAll("button").forEach(b => { b.disabled = true; });
+      let r;
+      try { r = await db.rpc("paper_test_step", { p_i: i, p_choice: choice }); } catch (e) { r = { error: { message: "" } }; }
+      if (z !== paper.quiz) return;
+      z.busy = false;
+      if (r.error || !r.data) {
+        const msg = (r.error && r.error.message) || "";
+        if (/[가-힣]/.test(msg)) { alert(msg); paperQuizClose(); return; }
+        // 인터넷이 끊김 → 같은 답을 다시 보냄 (서버가 두 번 세지 않음)
+        body.innerHTML = `<p class="text-center text-slate-700 font-bold py-8">인터넷이 잠깐 끊겼어요</p><button onclick="paperQuizRetry()" class="ask-c w-full py-4 rounded-2xl font-extrabold text-base">다시 보내기</button>`;
+        return;
+      }
+      const d = r.data;
+      if (d.done) {
+        z.q = null;
+        document.getElementById("paperQuizClose").classList.remove("hidden");
+        document.getElementById("paperQuizTitle").textContent = "📝 단어 종이 시험 결과";
+        body.innerHTML = `<div class="text-center bg-white rounded-2xl border-2 ${d.passed ? "border-emerald-300" : "border-slate-200"} p-5">
+            <p class="text-4xl font-black ${d.passed ? "text-emerald-600" : "text-slate-800"}">${d.score} / ${d.n}</p>
+            <p class="text-base font-extrabold mt-1 ${d.passed ? "text-emerald-700" : "text-slate-700"}">${d.passed ? "🎉 통과! +1P" : "아쉬워요! 8개 이상이면 통과예요"}</p>
+            <p class="text-xs text-slate-500 mt-1">${d.passed ? "이번 주도 종이로 잘 외웠어요 👍" : "틀린 단어는 다음 주 종이에 다시 써서 외워 보세요"}</p>
+          </div>
+          <div class="mt-3 space-y-1.5">${(d.review || []).map(x => `<div class="bg-white rounded-xl border ${x.ok ? "border-slate-200" : "border-rose-300"} px-3 py-2 text-sm">
+            <b>${x.ok ? "✅" : "❌"} ${escapeHtml(x.w)}</b> <span class="text-slate-700">${escapeHtml(x.ans)}</span>${x.ok ? "" : `<br><span class="text-xs text-rose-600">내 답: ${x.mine ? escapeHtml(x.mine) : "시간 초과"}</span>`}</div>`).join("")}</div>
+          <button onclick="paperQuizClose()" class="ask-c w-full py-4 rounded-2xl font-extrabold text-base mt-4">닫기</button>`;
+        body.scrollTop = 0;
+        return;
+      }
+      z.q = d;
+      document.getElementById("paperQuizTitle").textContent = `📝 단어 종이 시험 ${d.i + 1} / ${d.n}`;
+      body.innerHTML = `<div class="h-2.5 rounded-full bg-slate-200 overflow-hidden"><div id="paperBar" class="h-full bg-orange-500" style="width:100%"></div></div>
+        <p class="text-center text-sm font-bold text-slate-500 mt-2"><span id="paperLeft">${d.left}</span>초</p>
+        <p class="text-center text-3xl font-black text-slate-900 my-8" style="overflow-wrap:anywhere">${escapeHtml(d.w)}</p>
+        <div class="space-y-3">${(d.c || []).map((c, j) => `<button onclick="paperQuizPick(${j})" class="w-full text-left bg-white border-2 border-slate-300 rounded-2xl px-4 py-4 text-base font-bold text-slate-800 active:bg-orange-50">${j + 1}. ${escapeHtml(c)}</button>`).join("")}</div>`;
+      const end = Date.now() + d.left * 1000;
+      const tick = () => {
+        const ms = end - Date.now(), bar = document.getElementById("paperBar"), lf = document.getElementById("paperLeft");
+        if (bar) bar.style.width = `${Math.max(0, Math.min(100, ms / 80))}%`;
+        if (lf) lf.textContent = Math.max(0, Math.ceil(ms / 1000));
+        if (ms <= 0) { clearInterval(z.timer); paperQuizStep(d.i, -1); }
+      };
+      z.timer = setInterval(tick, 200); tick();
+    }
+
     // ---------- 🙋 집요한 질문 (2026-12-28): 질문 하나 = 채팅방 하나. 글·사진으로 묻고, 선생님 답변을 같은 방에서 봄 ----------
     //  · 저장은 데이터베이스 함수(ask_question)로만. 표가 없거나 로그인 전이면 버튼을 숨김
     //  · 시험·CORE·게임을 하는 동안에는 버튼을 숨김 (askBusy)
@@ -5204,7 +5400,7 @@
       return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
     }
     function askBusy() {
-      return !!LS.get("pqrs_active_exam_v2") || !askEl("examPaperBox").classList.contains("hidden") || !!coreActive || !!(typeof G !== "undefined" && G && G.running);
+      return !!LS.get("pqrs_active_exam_v2") || !askEl("examPaperBox").classList.contains("hidden") || !!coreActive || !!(typeof G !== "undefined" && G && G.running) || !!paper.quiz;
     }
     // 학생이 바뀌거나 로그인·로그아웃할 때 (updateLoginButtons에서 부름)
     function askEnter() {
